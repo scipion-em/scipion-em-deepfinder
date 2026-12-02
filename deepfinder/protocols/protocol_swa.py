@@ -96,6 +96,8 @@ class DeepFinderSWA(EMProtocol):
 
         deepfinder_args = '-w ' + ' '.join(abspath(w.get().getPath()) for w in self.inputWeights)
         deepfinder_args += ' -c ' + str(self.nClass)
+        # Patch size used to (re)build the models before loading. It must be a multiple of 4,
+        # but its value does not change the weights.
         deepfinder_args += ' -p 48'
         deepfinder_args += ' -o ' + abspath(self._getExtraPath('swa_weights.h5'))
         # to allow backward compatability, --model is only passed if not 'unet'
