@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 class DFSegmentOutputs(Enum):
     segmentations = SetOfTomoMasks
 
-ARCHITECTURE_CHOICES = ['unet', 'resnet']
+ARCHITECTURE_CHOICES = ['unet', 'resunet']
 
 class DeepFinderSegment(ProtTomoPicking, ProtDeepFinderBase):
     """This protocol segments tomograms, using a trained neural network."""
@@ -81,6 +81,12 @@ class DeepFinderSegment(ProtTomoPicking, ProtDeepFinderBase):
                       label='Architecture',
                       help='Network architecture')
 
+        form.addParam('useTTA', params.BooleanParam,
+                      default=False,
+                      label='Use Test Time Augmentation (TTA)',
+                      help='Enable test time augmentation with 180-degree rotations in all 3 planes. '
+                           'This improves segmentation accuracy but increases computation time (~4x slower).')
+
         form.addParallelSection(threads=1, mpi=0)
 
     # --------------------------- INSERT steps functions ----------------------
@@ -118,6 +124,9 @@ class DeepFinderSegment(ProtTomoPicking, ProtDeepFinderBase):
         # to allow backword compatability, --model is only passed if not 'unet'
         if ARCHITECTURE_CHOICES[self.architecture.get()] != 'unet':
                 deepfinder_args += ' --model ' + ARCHITECTURE_CHOICES[self.architecture.get()]
+        # Add TTA flag if enabled
+        if self.useTTA.get():
+            deepfinder_args += ' --tta'
 
         Plugin.runDeepFinder(self, 'segment', deepfinder_args, useGPU=True)
 
