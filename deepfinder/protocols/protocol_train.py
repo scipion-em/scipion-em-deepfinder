@@ -27,6 +27,7 @@
 import glob
 from enum import Enum
 from os.path import abspath
+import json
 import numpy as np
 
 from deepfinder import Plugin
@@ -41,7 +42,9 @@ from tomo.protocols import ProtTomoBase
 from tomo.objects import SetOfTomoMasks
 
 PSIZE_CHOICES = ['40', '44', '48', '52', '56', '60', '64']
-ARCHITECTURE_CHOICES = ['unet', 'resnet']
+ARCHITECTURE_CHOICES = ['unet', 'resunet']
+PHASE_PLATE_CHOICES = ['True (VPP engaged)', 'False (no VPP)', 'Switching (random VPP true/false per patch)']
+PHASE_PLATE_VALUES = ['true', 'false', 'switching']
 
 
 class DFTrainOutputs(Enum):
@@ -135,6 +138,11 @@ class DeepFinderTrain(EMProtocol, ProtDeepFinderBase, ProtTomoBase):
                       label='Steps per validation',
                       help='Number of batches used for validation.')
 
+        form.addParam('learningRate', params.FloatParam,
+                      default=0.0001,
+                      label='Learning rate',
+                      help='Learning rate for the Adam optimizer.')
+
         form.addParam('bootstrap', params.BooleanParam,
                       default=True,
                       label='Bootstrap',
@@ -195,6 +203,253 @@ class DeepFinderTrain(EMProtocol, ProtDeepFinderBase, ProtTomoBase):
                       help='Number of layers (counting from the output) that remain trainable during fine '
                            'tuning; the rest of the network is frozen.')
 
+        form.addSection(label='Domain Randomization',
+                       condition='useAdvancedParams and flagDomainRandomization')
+
+        form.addParam('usePhasePlate', params.EnumParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      display=params.EnumParam.DISPLAY_COMBO,
+                      default=1,  # 'False (no VPP)'
+                      choices=PHASE_PLATE_CHOICES,
+                      label='Volta phase plate (VPP) mode',
+                      help='Select the VPP mode for domain randomization. "True" engages VPP for '
+                           'every simulated patch. "False" disables VPP. "Switching" randomly '
+                           'switches between engaged and disabled for each patch.')
+
+        # Ice/water background noise (GRF)
+        form.addParam('apply_grf', params.BooleanParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=True,
+                      label='Apply GRF noise',
+                      help='Whether to add simulated ice/water background noise.')
+
+        form.addParam('grf_a1', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.199,
+                      label='GRF amplitude 1',
+                      help='Amplitude of the 1st Gaussian component of the ice power spectrum.')
+
+        form.addParam('grf_s1', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.731,
+                      label='GRF width 1',
+                      help='Width (Å^-1) of the 1st Gaussian component.')
+
+        form.addParam('grf_a2', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.801,
+                      label='GRF amplitude 2',
+                      help='Amplitude of the 2nd Gaussian component.')
+
+        form.addParam('grf_m', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.3472222222222222,
+                      label='GRF center frequency',
+                      help='Center frequency (Å^-1) of the 2nd Gaussian component.')
+
+        form.addParam('grf_s2', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.081,
+                      label='GRF width 2',
+                      help='Width (Å^-1) of the 2nd Gaussian component.')
+
+        form.addParam('grf_density_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.75,
+                      label='GRF density min',
+                      help='Minimum ice density multiplier (relative to patch std).')
+
+        form.addParam('grf_density_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=1.2,
+                      label='GRF density max',
+                      help='Maximum ice density multiplier (relative to patch std).')
+
+        # CTF/microscope parameters
+        form.addParam('apply_ctf', params.BooleanParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=True,
+                      label='Apply CTF',
+                      help='Whether to simulate the microscope contrast transfer function.')
+
+        form.addParam('tilt_max_deg_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=30,
+                      label='Tilt max (min)',
+                      help='Minimum tilt angle range (±degrees).')
+
+        form.addParam('tilt_max_deg_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=60,
+                      label='Tilt max (max)',
+                      help='Maximum tilt angle range (±degrees).')
+
+        form.addParam('tilt_step_deg', params.StringParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default='1,2,3',
+                      label='Tilt step degrees',
+                      help='Comma-separated list of angular steps between tilt images (degrees).')
+
+        form.addParam('total_dose_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=120,
+                      label='Total dose (min)',
+                      help='Minimum total electron dose over whole tilt series (e-/Å²).')
+
+        form.addParam('total_dose_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=160,
+                      label='Total dose (max)',
+                      help='Maximum total electron dose over whole tilt series (e-/Å²).')
+
+        form.addParam('defocus_um_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=-6.0,
+                      label='Defocus (min)',
+                      help='Minimum central defocus (µm, negative = underfocus).')
+
+        form.addParam('defocus_um_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=-2.0,
+                      label='Defocus (max)',
+                      help='Maximum central defocus (µm, negative = underfocus).')
+
+        form.addParam('defocus_random_range_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.1,
+                      label='Defocus jitter (min)',
+                      help='Minimum per-tilt defocus jitter range (µm).')
+
+        form.addParam('defocus_random_range_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.5,
+                      label='Defocus jitter (max)',
+                      help='Maximum per-tilt defocus jitter range (µm).')
+
+        form.addParam('voltage_kV', params.StringParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default='200,300',
+                      label='Voltage kV',
+                      help='Comma-separated list of electron beam acceleration voltages (kV).')
+
+        form.addParam('Cs_mm_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=2.2,
+                      label='Cs (min)',
+                      help='Minimum spherical aberration coefficient (mm).')
+
+        form.addParam('Cs_mm_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=2.7,
+                      label='Cs (max)',
+                      help='Maximum spherical aberration coefficient (mm).')
+
+        form.addParam('amp_contrast_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.05,
+                      label='Amplitude contrast (min)',
+                      help='Minimum amplitude contrast (typical cryo-EM: 0.05-0.15).')
+
+        form.addParam('amp_contrast_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.15,
+                      label='Amplitude contrast (max)',
+                      help='Maximum amplitude contrast (typical cryo-EM: 0.05-0.15).')
+
+        form.addParam('dose_B_factor_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.0,
+                      label='B-factor (min)',
+                      help='Minimum B-factor for dose-dependent resolution decay (Å²).')
+
+        form.addParam('dose_B_factor_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.01,
+                      label='B-factor (max)',
+                      help='Maximum B-factor for dose-dependent resolution decay (Å²).')
+
+        form.addParam('tilt_axis', params.EnumParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      display=params.EnumParam.DISPLAY_COMBO,
+                      default=1,  # 'y'
+                      choices=['x', 'y'],
+                      label='Tilt axis',
+                      help='Tilt axis orientation: x or y.')
+
+        # VPP phase shift parameters
+        form.addParam('phase_shift_true_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=60,
+                      label='Phase shift true (min)',
+                      help='Min phase shift when VPP engaged (degrees).')
+
+        form.addParam('phase_shift_true_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=90,
+                      label='Phase shift true (max)',
+                      help='Max phase shift when VPP engaged (degrees).')
+
+        form.addParam('phase_shift_false_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0,
+                      label='Phase shift false (min)',
+                      help='Min phase shift when VPP disabled (degrees).')
+
+        form.addParam('phase_shift_false_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=20,
+                      label='Phase shift false (max)',
+                      help='Max phase shift when VPP disabled (degrees).')
+
+        form.addParam('phase_shift_switching_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=20,
+                      label='Phase shift switching (min)',
+                      help='Min phase shift when VPP switching (degrees).')
+
+        form.addParam('phase_shift_switching_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=60,
+                      label='Phase shift switching (max)',
+                      help='Max phase shift when VPP switching (degrees).')
+
+        form.addParam('phase_plate_radius', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.005,
+                      label='Phase plate radius',
+                      help='VPP cutoff radius (Å^-1).')
+
+        # Detector noise
+        form.addParam('apply_noise', params.BooleanParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=True,
+                      label='Apply detector noise',
+                      help='Whether to add detector noise (Poisson + Gaussian).')
+
+        form.addParam('poisson_scale_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.5,
+                      label='Poisson scale (min)',
+                      help='Minimum Poisson noise intensity multiplier.')
+
+        form.addParam('poisson_scale_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=2.0,
+                      label='Poisson scale (max)',
+                      help='Maximum Poisson noise intensity multiplier.')
+
+        form.addParam('gaussian_std_min', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=0.5,
+                      label='Gaussian std (min)',
+                      help='Minimum Gaussian noise std multiplier.')
+
+        form.addParam('gaussian_std_max', params.FloatParam,
+                      condition='useAdvancedParams and flagDomainRandomization',
+                      default=2.0,
+                      label='Gaussian std (max)',
+                      help='Maximum Gaussian noise std multiplier.')
+
         form.addHidden(GPU_LIST, params.StringParam, default='0',
                        expertLevel=LEVEL_ADVANCED,
                        label="Choose GPU IDs",
@@ -208,10 +463,12 @@ class DeepFinderTrain(EMProtocol, ProtDeepFinderBase, ProtTomoBase):
     def trainingStep(self):
         tomoMasksTrain = self.tomoMasksTrain.get()
         coords = self.coord.get()
+        tomoMasksListSorted = None  # Will be set based on validation setup
         # Get tomo paths, target paths, train objl and valid objl for DeepFinder
         if self.tomoMasksValid.get():
             path_tomos, path_targets, objl_train, objl_valid = self._getDeepFinderObjectsFromInput(
                 tomoMasksTrain, self.tomoMasksValid.get(), coords)
+            tomoMasksListSorted = self._setsOfTomoMasks2List(self.tomoMasksValid.get(), tomoMasksTrain)
         else:
             nTomoMasks = len(tomoMasksTrain)
             nValData = round(self.valDataFraction.get() * nTomoMasks)
@@ -247,11 +504,55 @@ class DeepFinderTrain(EMProtocol, ProtDeepFinderBase, ProtTomoBase):
         params.flag_direct_read = False  # in current deepfinder version only works with tomos/targets stored as h5
         params.flag_bootstrap = self.bootstrap.get()
         params.rnd_shift = self.rndShift.get()
+        params.learning_rate = self.learningRate.get()
 
         params.flag_advanced_params = self.useAdvancedParams.get()
         if params.flag_advanced_params:
             params.architecture = ARCHITECTURE_CHOICES[self.architecture.get()]
             params.flag_domain_randomization = self.flagDomainRandomization.get()
+            if params.flag_domain_randomization:
+                params.use_phase_plate = PHASE_PLATE_VALUES[self.usePhasePlate.get()]
+                params.apply_grf = self.apply_grf.get()
+                params.grf_a1 = self.grf_a1.get()
+                params.grf_s1 = self.grf_s1.get()
+                params.grf_a2 = self.grf_a2.get()
+                params.grf_m = self.grf_m.get()
+                params.grf_s2 = self.grf_s2.get()
+                params.grf_density_min = self.grf_density_min.get()
+                params.grf_density_max = self.grf_density_max.get()
+                params.apply_ctf = self.apply_ctf.get()
+                params.tilt_max_deg_min = self.tilt_max_deg_min.get()
+                params.tilt_max_deg_max = self.tilt_max_deg_max.get()
+                params.tilt_step_deg = self.tilt_step_deg.get()
+                params.total_dose_min = self.total_dose_min.get()
+                params.total_dose_max = self.total_dose_max.get()
+                params.defocus_um_min = self.defocus_um_min.get()
+                params.defocus_um_max = self.defocus_um_max.get()
+                params.defocus_random_range_min = self.defocus_random_range_min.get()
+                params.defocus_random_range_max = self.defocus_random_range_max.get()
+                params.voltage_kV = self.voltage_kV.get()
+                params.Cs_mm_min = self.Cs_mm_min.get()
+                params.Cs_mm_max = self.Cs_mm_max.get()
+                params.amp_contrast_min = self.amp_contrast_min.get()
+                params.amp_contrast_max = self.amp_contrast_max.get()
+                params.dose_B_factor_min = self.dose_B_factor_min.get()
+                params.dose_B_factor_max = self.dose_B_factor_max.get()
+                params.tilt_axis = ['x', 'y'][self.tilt_axis.get()]
+                params.phase_shift_true_min = self.phase_shift_true_min.get()
+                params.phase_shift_true_max = self.phase_shift_true_max.get()
+                params.phase_shift_false_min = self.phase_shift_false_min.get()
+                params.phase_shift_false_max = self.phase_shift_false_max.get()
+                params.phase_shift_switching_min = self.phase_shift_switching_min.get()
+                params.phase_shift_switching_max = self.phase_shift_switching_max.get()
+                params.phase_plate_radius = self.phase_plate_radius.get()
+                params.apply_noise = self.apply_noise.get()
+                params.poisson_scale_min = self.poisson_scale_min.get()
+                params.poisson_scale_max = self.poisson_scale_max.get()
+                params.gaussian_std_min = self.gaussian_std_min.get()
+                params.gaussian_std_max = self.gaussian_std_max.get()
+                sdr_config_path = abspath(self._getExtraPath('SDR.config'))
+                self._generateSDRConfig(sdr_config_path, tomoMasksListSorted)
+                params.path_sdr_config = sdr_config_path
             params.flag_additional_augmentations = self.flagAdditionalAugmentations.get()
             params.flag_fine_tune = self.fineTune.get()
             if params.flag_fine_tune:
@@ -275,6 +576,46 @@ class DeepFinderTrain(EMProtocol, ProtDeepFinderBase, ProtTomoBase):
             self._defineSourceRelation(self.tomoMasksTrain, netWeights)
 
     # --------------------------- UTILITY functions -------------------------------- #
+    def _generateSDRConfig(self, output_path, tomoList):
+        """Generate SDR.config JSON file from protocol parameters"""
+        # Get pixel size from first tomogram
+        pixel_size = tomoList[0].getSamplingRate() if tomoList else 13.0
+
+        config = {
+            'pixel_size': pixel_size,
+            'apply_grf': self.apply_grf.get(),
+            'grf_a1': self.grf_a1.get(),
+            'grf_s1': self.grf_s1.get(),
+            'grf_a2': self.grf_a2.get(),
+            'grf_m': self.grf_m.get(),
+            'grf_s2': self.grf_s2.get(),
+            'grf_density': {'min': self.grf_density_min.get(), 'max': self.grf_density_max.get()},
+            'apply_ctf': self.apply_ctf.get(),
+            'tilt_max_deg': {'min': self.tilt_max_deg_min.get(), 'max': self.tilt_max_deg_max.get()},
+            'tilt_step_deg': [int(x.strip()) for x in self.tilt_step_deg.get().split(',')],
+            'total_dose': {'min': self.total_dose_min.get(), 'max': self.total_dose_max.get()},
+            'defocus_um': {'min': self.defocus_um_min.get(), 'max': self.defocus_um_max.get()},
+            'defocus_random_range': {'min': self.defocus_random_range_min.get(), 'max': self.defocus_random_range_max.get()},
+            'voltage_kV': [int(x.strip()) for x in self.voltage_kV.get().split(',')],
+            'Cs_mm': {'min': self.Cs_mm_min.get(), 'max': self.Cs_mm_max.get()},
+            'amp_contrast': {'min': self.amp_contrast_min.get(), 'max': self.amp_contrast_max.get()},
+            'dose_B_factor': {'min': self.dose_B_factor_min.get(), 'max': self.dose_B_factor_max.get()},
+            'tilt_axis': ['x', 'y'][self.tilt_axis.get()],
+            'use_phase_plate': PHASE_PLATE_VALUES[self.usePhasePlate.get()],
+            'phase_shift_deg_by_mode': {
+                'true': {'min': self.phase_shift_true_min.get(), 'max': self.phase_shift_true_max.get()},
+                'false': {'min': self.phase_shift_false_min.get(), 'max': self.phase_shift_false_max.get()},
+                'switching': {'min': self.phase_shift_switching_min.get(), 'max': self.phase_shift_switching_max.get()}
+            },
+            'phase_plate_radius': self.phase_plate_radius.get(),
+            'apply_noise': self.apply_noise.get(),
+            'poisson_scale': {'min': self.poisson_scale_min.get(), 'max': self.poisson_scale_max.get()},
+            'gaussian_std': {'min': self.gaussian_std_min.get(), 'max': self.gaussian_std_max.get()}
+        }
+
+        with open(output_path, 'w') as f:
+            json.dump(config, f, indent=2)
+
     @staticmethod
     def _decodeContValue(idx):
         """Decode the psize value and represent it as expected by DeepFinder"""

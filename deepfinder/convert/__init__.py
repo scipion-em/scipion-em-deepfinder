@@ -227,16 +227,59 @@ class ParamsTrain:
         self.flag_direct_read = bool()
         self.flag_bootstrap = bool()
         self.rnd_shift = int()
+        self.learning_rate = float()
 
         # Advanced (optional) parameters. Only written to the xml file when flag_advanced_params is True.
         self.flag_advanced_params = False
-        self.architecture = str()  # 'unet' or 'resnet'
+        self.architecture = str()  # 'unet' or 'resunet'
         self.flag_domain_randomization = bool()
         self.flag_additional_augmentations = bool()
         # Fine tuning (optional). Only written to the xml file when flag_fine_tune is True.
         self.flag_fine_tune = False
         self.path_weights_pretrained = str()
         self.n_unfrozen_layers = int()
+        self.path_sdr_config = str()  # path to custom SDR.config
+
+        # Domain Randomization (SDR) parameters
+        self.apply_grf = bool()
+        self.grf_a1 = float()
+        self.grf_s1 = float()
+        self.grf_a2 = float()
+        self.grf_m = float()
+        self.grf_s2 = float()
+        self.grf_density_min = float()
+        self.grf_density_max = float()
+        self.apply_ctf = bool()
+        self.tilt_max_deg_min = float()
+        self.tilt_max_deg_max = float()
+        self.tilt_step_deg = str()
+        self.total_dose_min = float()
+        self.total_dose_max = float()
+        self.defocus_um_min = float()
+        self.defocus_um_max = float()
+        self.defocus_random_range_min = float()
+        self.defocus_random_range_max = float()
+        self.voltage_kV = str()
+        self.Cs_mm_min = float()
+        self.Cs_mm_max = float()
+        self.amp_contrast_min = float()
+        self.amp_contrast_max = float()
+        self.dose_B_factor_min = float()
+        self.dose_B_factor_max = float()
+        self.tilt_axis = str()
+        self.use_phase_plate = str()
+        self.phase_shift_true_min = float()
+        self.phase_shift_true_max = float()
+        self.phase_shift_false_min = float()
+        self.phase_shift_false_max = float()
+        self.phase_shift_switching_min = float()
+        self.phase_shift_switching_max = float()
+        self.phase_plate_radius = float()
+        self.apply_noise = bool()
+        self.poisson_scale_min = float()
+        self.poisson_scale_max = float()
+        self.gaussian_std_min = float()
+        self.gaussian_std_max = float()
 
     def write(self, filename):
         root = ET.Element('paramsTrain')
@@ -287,6 +330,9 @@ class ParamsTrain:
         p = ET.SubElement(root, 'random_shift')
         p.set('shift', str(self.rnd_shift))
 
+        p = ET.SubElement(root, 'learning_rate')
+        p.set('rate', str(self.learning_rate))
+
         if self.flag_advanced_params:
             p = ET.SubElement(root, 'architecture')
             p.set('name', str(self.architecture))
@@ -297,12 +343,134 @@ class ParamsTrain:
             p = ET.SubElement(root, 'flag_additional_augmentations')
             p.set('flag', str(self.flag_additional_augmentations))
 
+            if self.flag_domain_randomization:
+                # SDR parameters
+                p = ET.SubElement(root, 'apply_grf')
+                p.set('flag', str(self.apply_grf))
+
+                p = ET.SubElement(root, 'grf_a1')
+                p.set('value', str(self.grf_a1))
+
+                p = ET.SubElement(root, 'grf_s1')
+                p.set('value', str(self.grf_s1))
+
+                p = ET.SubElement(root, 'grf_a2')
+                p.set('value', str(self.grf_a2))
+
+                p = ET.SubElement(root, 'grf_m')
+                p.set('value', str(self.grf_m))
+
+                p = ET.SubElement(root, 'grf_s2')
+                p.set('value', str(self.grf_s2))
+
+                p = ET.SubElement(root, 'grf_density_min')
+                p.set('value', str(self.grf_density_min))
+
+                p = ET.SubElement(root, 'grf_density_max')
+                p.set('value', str(self.grf_density_max))
+
+                p = ET.SubElement(root, 'apply_ctf')
+                p.set('flag', str(self.apply_ctf))
+
+                p = ET.SubElement(root, 'tilt_max_deg_min')
+                p.set('value', str(self.tilt_max_deg_min))
+
+                p = ET.SubElement(root, 'tilt_max_deg_max')
+                p.set('value', str(self.tilt_max_deg_max))
+
+                p = ET.SubElement(root, 'tilt_step_deg')
+                p.set('value', str(self.tilt_step_deg))
+
+                p = ET.SubElement(root, 'total_dose_min')
+                p.set('value', str(self.total_dose_min))
+
+                p = ET.SubElement(root, 'total_dose_max')
+                p.set('value', str(self.total_dose_max))
+
+                p = ET.SubElement(root, 'defocus_um_min')
+                p.set('value', str(self.defocus_um_min))
+
+                p = ET.SubElement(root, 'defocus_um_max')
+                p.set('value', str(self.defocus_um_max))
+
+                p = ET.SubElement(root, 'defocus_random_range_min')
+                p.set('value', str(self.defocus_random_range_min))
+
+                p = ET.SubElement(root, 'defocus_random_range_max')
+                p.set('value', str(self.defocus_random_range_max))
+
+                p = ET.SubElement(root, 'voltage_kV')
+                p.set('value', str(self.voltage_kV))
+
+                p = ET.SubElement(root, 'Cs_mm_min')
+                p.set('value', str(self.Cs_mm_min))
+
+                p = ET.SubElement(root, 'Cs_mm_max')
+                p.set('value', str(self.Cs_mm_max))
+
+                p = ET.SubElement(root, 'amp_contrast_min')
+                p.set('value', str(self.amp_contrast_min))
+
+                p = ET.SubElement(root, 'amp_contrast_max')
+                p.set('value', str(self.amp_contrast_max))
+
+                p = ET.SubElement(root, 'dose_B_factor_min')
+                p.set('value', str(self.dose_B_factor_min))
+
+                p = ET.SubElement(root, 'dose_B_factor_max')
+                p.set('value', str(self.dose_B_factor_max))
+
+                p = ET.SubElement(root, 'tilt_axis')
+                p.set('value', str(self.tilt_axis))
+
+                p = ET.SubElement(root, 'use_phase_plate')
+                p.set('value', str(self.use_phase_plate))
+
+                p = ET.SubElement(root, 'phase_shift_true_min')
+                p.set('value', str(self.phase_shift_true_min))
+
+                p = ET.SubElement(root, 'phase_shift_true_max')
+                p.set('value', str(self.phase_shift_true_max))
+
+                p = ET.SubElement(root, 'phase_shift_false_min')
+                p.set('value', str(self.phase_shift_false_min))
+
+                p = ET.SubElement(root, 'phase_shift_false_max')
+                p.set('value', str(self.phase_shift_false_max))
+
+                p = ET.SubElement(root, 'phase_shift_switching_min')
+                p.set('value', str(self.phase_shift_switching_min))
+
+                p = ET.SubElement(root, 'phase_shift_switching_max')
+                p.set('value', str(self.phase_shift_switching_max))
+
+                p = ET.SubElement(root, 'phase_plate_radius')
+                p.set('value', str(self.phase_plate_radius))
+
+                p = ET.SubElement(root, 'apply_noise')
+                p.set('flag', str(self.apply_noise))
+
+                p = ET.SubElement(root, 'poisson_scale_min')
+                p.set('value', str(self.poisson_scale_min))
+
+                p = ET.SubElement(root, 'poisson_scale_max')
+                p.set('value', str(self.poisson_scale_max))
+
+                p = ET.SubElement(root, 'gaussian_std_min')
+                p.set('value', str(self.gaussian_std_min))
+
+                p = ET.SubElement(root, 'gaussian_std_max')
+                p.set('value', str(self.gaussian_std_max))
+
             if self.flag_fine_tune:
                 p = ET.SubElement(root, 'path_weights_pretrained')
                 p.set('path', str(self.path_weights_pretrained))
 
                 p = ET.SubElement(root, 'n_unfrozen_layers')
                 p.set('n', str(self.n_unfrozen_layers))
+
+            p = ET.SubElement(root, 'path_sdr_config')
+            p.set('path', str(self.path_sdr_config))
 
         tree = ET.ElementTree(root)
         tree.write(filename)
