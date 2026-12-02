@@ -46,6 +46,11 @@ class DFClusterOutputs(Enum):
     coordinates = SetOfCoordinates3D
 
 
+METHOD_MEANSHIFT = 0
+METHOD_CC = 1
+METHOD_CHOICES = ['MeanShift clustering', 'Connected component analysis']
+
+
 class DeepFinderCluster(ProtTomoPicking, ProtDeepFinderBase):
     """This protocol analyses segmentation maps and outputs particle coordinates and class."""
 
@@ -67,11 +72,27 @@ class DeepFinderCluster(ProtTomoPicking, ProtDeepFinderBase):
                       label="Segmentation maps",
                       important=True,
                       help='Please select the segmentation maps you would like to analyze.')
+        form.addParam('method', params.EnumParam,
+                      display=params.EnumParam.DISPLAY_COMBO,
+                      default=METHOD_MEANSHIFT,
+                      choices=METHOD_CHOICES,
+                      label='Centroid extraction method',
+                      important=True,
+                      help='MeanShift clustering: identifies objects by clustering the segmented voxels, using '
+                           'the clustering radius as bandwidth. Recommended when objects of the same class may '
+                           'touch or overlap in the segmentation map.\n'
+                           'Connected component analysis: identifies objects as the connected voxel groups '
+                           '(26-connectivity) and reports their centroid. Components bigger than the expected '
+                           'object volume (sphere of radius = clustering radius) are split with a watershed at the '
+                           'necks between touching objects. Much faster than MeanShift and gives a comparable '
+                           'number of objects for the same clustering radius.')
         form.addParam('cradius', params.IntParam,
                       default=5,
                       label='Clustering radius',
                       important=True,
-                      help='Should correspond to average radius of target objects (in voxels)')
+                      help='Should correspond to average radius of target objects (in voxels). Used as the '
+                           'bandwidth parameter of the MeanShift algorithm, or to compute the expected object volume '
+                           '(4/3*pi*r^3) for the connected component analysis. Also determines the output box size.')
         form.addParallelSection(threads=4, mpi=1)
 
     # --------------------------- INSERT steps functions ----------------------
@@ -105,6 +126,7 @@ class DeepFinderCluster(ProtTomoPicking, ProtDeepFinderBase):
         # Launch DeepFinder executable:
         deepfinder_args = '-l ' + segm.getFileName()
         deepfinder_args += ' -r ' + str(self.cradius.get())
+        deepfinder_args += ' -m ' + ('meanshift' if self.method.get() == METHOD_MEANSHIFT else 'cc')
         deepfinder_args += ' -o ' + fname_objl
 
         Plugin.runDeepFinder(self, 'cluster', deepfinder_args)
